@@ -106,12 +106,12 @@ def _plot_overview_from_df(df: pd.DataFrame) -> None:
     """Render EDA figures from current dataframe (used in Overview & Reports)."""
     df = df.copy()
     if "price" not in df.columns:
-        st.warning("Data không có cột price, bỏ qua một số biểu đồ.")
+        st.warning("Data has no price column; some charts are skipped.")
         return
     price_ok = pd.to_numeric(df["price"], errors="coerce").dropna()
     price_ok = price_ok[(price_ok > 0) & (price_ok < price_ok.quantile(0.99))]
 
-    st.write("**Phân bố giá**")
+    st.write("**Price distribution**")
     fig1, ax1 = plt.subplots(figsize=(8, 3))
     sns.histplot(price_ok, bins=50, ax=ax1)
     ax1.set_xlabel("Price")
@@ -120,7 +120,7 @@ def _plot_overview_from_df(df: pd.DataFrame) -> None:
     plt.close()
 
     if "bedrooms" in df.columns:
-        st.write("**Phân bố số phòng ngủ**")
+        st.write("**Bedrooms distribution**")
         fig2, ax2 = plt.subplots(figsize=(6, 3))
         b = df["bedrooms"].dropna()
         b = b[(b >= 0) & (b <= 20)]
@@ -134,7 +134,7 @@ def _plot_overview_from_df(df: pd.DataFrame) -> None:
         sub = df.dropna(subset=["area_sqft", "price"])
         sub = sub[(sub["area_sqft"] > 0) & (sub["price"] > 0)]
         if len(sub) > 0:
-            st.write("**Diện tích vs Giá**")
+            st.write("**Area vs Price**")
             fig3, ax3 = plt.subplots(figsize=(7, 4))
             ax3.scatter(sub["area_sqft"], sub["price"], alpha=0.3, s=10)
             ax3.set_xlabel("Area (sqft)")
@@ -144,7 +144,7 @@ def _plot_overview_from_df(df: pd.DataFrame) -> None:
             plt.close()
 
     if "city" in df.columns and len(df["city"].dropna().unique()) <= 30:
-        st.write("**Giá theo thành phố**")
+        st.write("**Price by city**")
         city_price = df[df["price"] > 0].copy()
         if len(city_price) > 0:
             fig4, ax4 = plt.subplots(figsize=(10, 4))
@@ -159,7 +159,7 @@ def _plot_overview_from_df(df: pd.DataFrame) -> None:
     prefer = [c for c in ["price", "area_sqft", "bedrooms", "bathrooms", "price_per_sqft", "total_rooms", "epc_score", "has_garden", "has_parking"] if c in num_cols]
     num_cols = prefer if len(prefer) >= 2 else num_cols[:15]
     if len(num_cols) > 1:
-        st.write("**Ma trận tương quan**")
+        st.write("**Correlation matrix**")
         corr = df[num_cols].corr()
         fig5, ax5 = plt.subplots(figsize=(10, 8))
         sns.heatmap(corr, annot=False, cmap="coolwarm", center=0, ax=ax5)
@@ -294,10 +294,10 @@ def main():
         st.success("Cache cleared. Using default data from folder.")
 
     if page == "Upload Data":
-        st.subheader("Đẩy data lên (thay cho data trong thư mục data)")
-        st.caption("Upload file CSV dạng raw Zoopla (có cột: price, city, bedrooms, area_sqft, ...). App sẽ tự preprocessing + feature engineering.")
+        st.subheader("Upload data (replace folder data)")
+        st.caption("Upload a raw Zoopla CSV file (columns: price, city, bedrooms, area_sqft, ...). App will run preprocessing and feature engineering.")
 
-        uploaded = st.file_uploader("Chọn file CSV", type=["csv"], key="upload_csv")
+        uploaded = st.file_uploader("Choose CSV file", type=["csv"], key="upload_csv")
         if uploaded is not None:
             try:
                 raw = pd.read_csv(uploaded)
@@ -308,15 +308,15 @@ def main():
                 n_feat = len(df_feat)
                 st.session_state["df_features"] = df_feat
                 st.session_state["upload_id"] = str(uuid.uuid4())
-                st.success(f"Đã xử lý: {n_raw} → {n_feat} dòng. Cột: {list(df_feat.columns)}")
+                st.success(f"Processed: {n_raw} → {n_feat} rows. Columns: {list(df_feat.columns)}")
                 st.dataframe(df_feat.head(10), use_container_width=True)
             except Exception as e:
-                st.error(f"Lỗi xử lý: {e}")
+                st.error(f"Processing error: {e}")
                 import traceback
                 st.code(traceback.format_exc())
 
         st.divider()
-        if st.button("Dùng lại data mặc định trong thư mục data"):
+        if st.button("Use default data from folder"):
             st.session_state["df_features"] = None
             st.session_state["upload_id"] = None
             st.cache_resource.clear()
@@ -324,25 +324,25 @@ def main():
             st.rerun()
 
         if st.session_state.get("df_features") is not None:
-            st.info("Đang dùng data đã upload. Các trang Train & Predict sẽ dùng bộ data này.")
+            st.info("Using uploaded data. Train & Predict pages will use this dataset.")
         else:
-            st.info("Đang dùng data mặc định từ data/raw, data/cleaned, data/processed.")
+            st.info("Using default data from data/raw, data/cleaned, data/processed.")
 
     elif page == "Overview & Reports":
         df = get_features_df()
         from_upload = st.session_state.get("df_features") is not None
-        st.subheader("Data đang dùng")
+        st.subheader("Current data source")
         if from_upload:
-            st.info("📤 **Data từ file đã upload.** Mọi biểu đồ và train/predict dùng bộ data này.")
+            st.info("📤 **Data from uploaded file.** All charts and train/predict use this dataset.")
         else:
-            st.info("📁 **Data mặc định** từ thư mục `data/` (raw → cleaned → processed).")
-        st.caption(f"Số dòng: **{len(df)}** | Số cột: **{len(df.columns)}**")
+            st.info("📁 **Default data** from `data/` (raw → cleaned → processed).")
+        st.caption(f"Rows: **{len(df)}** | Columns: **{len(df.columns)}**")
 
-        st.subheader("Tổng quan & EDA (từ data hiện tại)")
-        with st.spinner("Đang vẽ biểu đồ từ data hiện tại..."):
+        st.subheader("Overview & EDA (from current data)")
+        with st.spinner("Drawing charts from current data..."):
             _plot_overview_from_df(df)
 
-        st.subheader("Thống kê nhanh (data hiện tại)")
+        st.subheader("Quick stats (current data)")
         try:
             summary = df.describe(include="all").T
             st.dataframe(summary, use_container_width=True)
@@ -350,7 +350,7 @@ def main():
             st.dataframe(df.describe(), use_container_width=True)
 
         st.divider()
-        st.subheader("Reports từ thư mục (chỉ khi dùng data mặc định)")
+        st.subheader("Reports from folder (default data only)")
         if not from_upload:
             try:
                 ensure_artifacts()
@@ -359,7 +359,7 @@ def main():
                 st.warning(str(e))
             reps = list_reports()
             if reps:
-                rep = st.selectbox("Chọn report CSV", reps, format_func=lambda p: p.name)
+                rep = st.selectbox("Select report CSV", reps, format_func=lambda p: p.name)
                 try:
                     df_rep = pd.read_csv(rep, header=None)
                     st.dataframe(df_rep, use_container_width=True)
@@ -367,21 +367,21 @@ def main():
                     st.code(Path(rep).read_text())
             imgs = list_images()
             if imgs:
-                st.write("Figures đã lưu trong `outputs/figures/`:")
+                st.write("Figures saved in `outputs/figures/`:")
                 cols = st.columns(3)
                 for i, p in enumerate(imgs):
                     with cols[i % 3]:
                         st.image(str(p), caption=p.name, use_container_width=True)
         else:
-            st.caption("Đang dùng data upload — reports/figures trong thư mục là từ data cũ. EDA ở trên đã theo data mới.")
+            st.caption("Using uploaded data — folder reports/figures are from previous runs. EDA above uses the new data.")
 
     elif page == "Train & Evaluate":
         st.subheader("Train and evaluate")
         df = get_features_df()
-        st.caption("Train trên **data đang chọn**: upload hoặc mặc định từ thư mục.")
-        # Fingerprint từ chính data để cache khác khi đổi file (không dùng upload_id)
+        st.caption("Train on **selected data**: uploaded or default from folder.")
+        # Fingerprint from data so cache key changes when file changes
         _df_hash = _data_fingerprint(df)
-        st.caption(f"Data: **{len(df)}** dòng — fingerprint `{_df_hash[:8]}...`")
+        st.caption(f"Data: **{len(df)}** rows — fingerprint `{_df_hash[:8]}...`")
         with st.spinner("Training model..."):
             out = train_model(model_name, use_log, float(test_size), int(seed), _df_hash)
         m = out["metrics"]
@@ -411,7 +411,7 @@ def main():
 
     else:  # Predict
         st.subheader("Predict from custom input")
-        st.caption("Model được train trên **data đang chọn** (upload hoặc mặc định), rồi dùng để dự đoán.")
+        st.caption("Model is trained on **selected data** (upload or default), then used for prediction.")
         df = get_features_df()
         _df_hash = _data_fingerprint(df)
         with st.spinner("Training model..."):
@@ -419,25 +419,25 @@ def main():
         pipe = out["pipe"]
         X_train = out["X_train"]
 
-        # --- Predict trên tập test: tương quan thực tế vs dự đoán ---
+        # --- Predictions on test set: actual vs predicted correlation ---
         st.divider()
-        st.subheader("Dự đoán trên tập test")
-        st.caption("So sánh giá **thực tế** và **dự đoán** trên phần data test (holdout) để xem tương quan.")
+        st.subheader("Predictions on test set")
+        st.caption("Compare **actual** and **predicted** prices on the test (holdout) set to see correlation.")
         y_test = out["y_test"].to_numpy()
         y_pred = np.asarray(out["y_pred"], dtype=float)
         test_corr = np.corrcoef(y_test, y_pred)[0, 1] if len(y_test) > 1 else 0
         test_r2 = float(r2_score(y_test, y_pred))
         c1, c2 = st.columns(2)
-        c1.metric("Hệ số tương quan (test)", f"{test_corr:.3f}")
+        c1.metric("Correlation (test)", f"{test_corr:.3f}")
         c2.metric("R² (test)", f"{test_r2:.3f}")
 
         fig_test, ax_test = plt.subplots(figsize=(7, 6))
         ax_test.scatter(y_test, y_pred, alpha=0.35, s=15)
         mn, mx = min(y_test.min(), y_pred.min()), max(y_test.max(), y_pred.max())
-        ax_test.plot([mn, mx], [mn, mx], "r--", lw=2, label="Lý tưởng (actual = predicted)")
-        ax_test.set_xlabel("Giá thực tế (£)")
-        ax_test.set_ylabel("Giá dự đoán (£)")
-        ax_test.set_title("Actual vs Predicted (tập test)")
+        ax_test.plot([mn, mx], [mn, mx], "r--", lw=2, label="Ideal (actual = predicted)")
+        ax_test.set_xlabel("Actual price (£)")
+        ax_test.set_ylabel("Predicted price (£)")
+        ax_test.set_title("Actual vs Predicted (test set)")
         ax_test.legend()
         ax_test.set_aspect("equal", adjustable="box")
         plt.tight_layout()
@@ -449,14 +449,14 @@ def main():
             "predicted (£)": y_pred,
             "residual (£)": y_test - y_pred,
         })
-        st.write("Bảng mẫu (actual vs predicted):")
+        st.write("Sample table (actual vs predicted):")
         st.dataframe(test_df.head(50), use_container_width=True)
-        with st.expander("Xem thêm mẫu"):
+        with st.expander("View more samples"):
             st.dataframe(test_df.sample(min(200, len(test_df)), random_state=42), use_container_width=True)
 
         st.divider()
-        st.subheader("Nhập thông tin để dự đoán 1 căn")
-        st.caption("Chỉ nhập các yếu tố cơ bản; các cột khác (garden, parking, …) sẽ lấy mặc định từ data.")
+        st.subheader("Enter details to predict one property")
+        st.caption("Enter basic fields only; other columns (garden, parking, …) will use defaults from data.")
         cities = sorted(df["city"].dropna().unique().tolist()) if "city" in df.columns else []
         prop_types = sorted(df["property_type"].dropna().unique().tolist()) if "property_type" in df.columns else []
         epc = sorted(df["epc_rating"].dropna().unique().tolist()) if "epc_rating" in df.columns else []
@@ -479,7 +479,7 @@ def main():
         EPC_MAP = {"A": 7, "B": 6, "C": 5, "D": 4, "E": 3, "F": 2, "G": 1, "Unknown": 0}
         epc_score = float(EPC_MAP.get(epc_rating, 0))
 
-        # Chỉ gửi các yếu tố cơ bản; garden, parking, balcony, renovated, price_per_sqft để predict_from_input lấy mặc định
+        # Only send basic fields; garden, parking, balcony, renovated, price_per_sqft filled by predict_from_input from template
         test_input = {
             "city": city,
             "property_type": property_type,
