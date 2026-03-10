@@ -419,6 +419,43 @@ def main():
         pipe = out["pipe"]
         X_train = out["X_train"]
 
+        # --- Predict trên tập test: tương quan thực tế vs dự đoán ---
+        st.divider()
+        st.subheader("Dự đoán trên tập test")
+        st.caption("So sánh giá **thực tế** và **dự đoán** trên phần data test (holdout) để xem tương quan.")
+        y_test = out["y_test"].to_numpy()
+        y_pred = np.asarray(out["y_pred"], dtype=float)
+        test_corr = np.corrcoef(y_test, y_pred)[0, 1] if len(y_test) > 1 else 0
+        test_r2 = float(r2_score(y_test, y_pred))
+        c1, c2 = st.columns(2)
+        c1.metric("Hệ số tương quan (test)", f"{test_corr:.3f}")
+        c2.metric("R² (test)", f"{test_r2:.3f}")
+
+        fig_test, ax_test = plt.subplots(figsize=(7, 6))
+        ax_test.scatter(y_test, y_pred, alpha=0.35, s=15)
+        mn, mx = min(y_test.min(), y_pred.min()), max(y_test.max(), y_pred.max())
+        ax_test.plot([mn, mx], [mn, mx], "r--", lw=2, label="Lý tưởng (actual = predicted)")
+        ax_test.set_xlabel("Giá thực tế (£)")
+        ax_test.set_ylabel("Giá dự đoán (£)")
+        ax_test.set_title("Actual vs Predicted (tập test)")
+        ax_test.legend()
+        ax_test.set_aspect("equal", adjustable="box")
+        plt.tight_layout()
+        st.pyplot(fig_test)
+        plt.close()
+
+        test_df = pd.DataFrame({
+            "actual (£)": y_test,
+            "predicted (£)": y_pred,
+            "residual (£)": y_test - y_pred,
+        })
+        st.write("Bảng mẫu (actual vs predicted):")
+        st.dataframe(test_df.head(50), use_container_width=True)
+        with st.expander("Xem thêm mẫu"):
+            st.dataframe(test_df.sample(min(200, len(test_df)), random_state=42), use_container_width=True)
+
+        st.divider()
+        st.subheader("Nhập thông tin để dự đoán 1 căn")
         cities = sorted(df["city"].dropna().unique().tolist()) if "city" in df.columns else []
         prop_types = sorted(df["property_type"].dropna().unique().tolist()) if "property_type" in df.columns else []
         epc = sorted(df["epc_rating"].dropna().unique().tolist()) if "epc_rating" in df.columns else []
