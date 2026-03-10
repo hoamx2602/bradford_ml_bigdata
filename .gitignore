@@ -1,0 +1,18 @@
+venv/
+*.pyc
+__pycache__/
+.ipynb_checkpoints/
+
+# Data artifacts
+*.csv
+data/cleaned/
+data/processed/
+
+# Models and reports
+outputs/models/
+outputs/reports/
+
+# OS / editor files
+.DS_Store
+.idea/
+.vscode/
