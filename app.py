@@ -1,9 +1,15 @@
 import os
+import uuid
+import hashlib
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import streamlit as st
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import seaborn as sns
 
 from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score
 from sklearn.model_selection import train_test_split
@@ -16,8 +22,22 @@ try:
 except Exception:
     HAS_XGB = False
 
-from src.preprocessing import preprocess_pipeline
-from src.feature_engineering import feature_engineering_pipeline
+from src.preprocessing import (
+    preprocess_pipeline,
+    clean_price,
+    remove_duplicates,
+    impute_bedrooms_bathrooms,
+    impute_area_knn,
+    fill_epc_unknown,
+)
+from src.feature_engineering import (
+    feature_engineering_pipeline,
+    add_price_per_sqft,
+    add_total_rooms,
+    add_epc_score,
+    extract_postcode_area,
+    add_text_features,
+)
 from src.regression_models import (
     get_regression_Xy,
     build_model_pipeline,
@@ -31,6 +51,26 @@ DATA_CLEAN = ROOT / "data" / "cleaned" / "zoopla_cleaned.csv"
 DATA_FEAT = ROOT / "data" / "processed" / "zoopla_features.csv"
 FIG_DIR = ROOT / "outputs" / "figures"
 REPORT_DIR = ROOT / "outputs" / "reports"
+
+
+def _preprocess_df(df: pd.DataFrame) -> pd.DataFrame:
+    """Run preprocessing steps on a DataFrame in memory (no disk)."""
+    df = clean_price(df)
+    df = remove_duplicates(df)
+    df = impute_bedrooms_bathrooms(df)
+    df = impute_area_knn(df)
+    df = fill_epc_unknown(df)
+    return df
+
+
+def _feature_engineering_df(df: pd.DataFrame) -> pd.DataFrame:
+    """Run feature engineering on a DataFrame in memory (no disk)."""
+    df = add_price_per_sqft(df)
+    df = add_total_rooms(df)
+    df = add_epc_score(df)
+    df = extract_postcode_area(df)
+    df = add_text_features(df)
+    return df
 
 
 def _fmt_gbp(x: float) -> str:
@@ -62,6 +102,72 @@ def list_reports():
     return sorted([p for p in REPORT_DIR.iterdir() if p.suffix.lower() in [".csv"]])
 
 
+def _plot_overview_from_df(df: pd.DataFrame) -> None:
+    """Render EDA figures from current dataframe (used in Overview & Reports)."""
+    df = df.copy()
+    if "price" not in df.columns:
+        st.warning("Data không có cột price, bỏ qua một số biểu đồ.")
+        return
+    price_ok = pd.to_numeric(df["price"], errors="coerce").dropna()
+    price_ok = price_ok[(price_ok > 0) & (price_ok < price_ok.quantile(0.99))]
+
+    st.write("**Phân bố giá**")
+    fig1, ax1 = plt.subplots(figsize=(8, 3))
+    sns.histplot(price_ok, bins=50, ax=ax1)
+    ax1.set_xlabel("Price")
+    plt.tight_layout()
+    st.pyplot(fig1)
+    plt.close()
+
+    if "bedrooms" in df.columns:
+        st.write("**Phân bố số phòng ngủ**")
+        fig2, ax2 = plt.subplots(figsize=(6, 3))
+        b = df["bedrooms"].dropna()
+        b = b[(b >= 0) & (b <= 20)]
+        sns.countplot(x=b.astype(int), ax=ax2)
+        ax2.set_xlabel("Bedrooms")
+        plt.tight_layout()
+        st.pyplot(fig2)
+        plt.close()
+
+    if "area_sqft" in df.columns and "price" in df.columns:
+        sub = df.dropna(subset=["area_sqft", "price"])
+        sub = sub[(sub["area_sqft"] > 0) & (sub["price"] > 0)]
+        if len(sub) > 0:
+            st.write("**Diện tích vs Giá**")
+            fig3, ax3 = plt.subplots(figsize=(7, 4))
+            ax3.scatter(sub["area_sqft"], sub["price"], alpha=0.3, s=10)
+            ax3.set_xlabel("Area (sqft)")
+            ax3.set_ylabel("Price")
+            plt.tight_layout()
+            st.pyplot(fig3)
+            plt.close()
+
+    if "city" in df.columns and len(df["city"].dropna().unique()) <= 30:
+        st.write("**Giá theo thành phố**")
+        city_price = df[df["price"] > 0].copy()
+        if len(city_price) > 0:
+            fig4, ax4 = plt.subplots(figsize=(10, 4))
+            sns.boxplot(x="city", y="price", data=city_price, ax=ax4)
+            ax4.tick_params(axis="x", rotation=45)
+            plt.tight_layout()
+            st.pyplot(fig4)
+            plt.close()
+
+    num_cols = df.select_dtypes(include=[np.number]).columns.tolist()
+    # Limit columns for readable heatmap
+    prefer = [c for c in ["price", "area_sqft", "bedrooms", "bathrooms", "price_per_sqft", "total_rooms", "epc_score", "has_garden", "has_parking"] if c in num_cols]
+    num_cols = prefer if len(prefer) >= 2 else num_cols[:15]
+    if len(num_cols) > 1:
+        st.write("**Ma trận tương quan**")
+        corr = df[num_cols].corr()
+        fig5, ax5 = plt.subplots(figsize=(10, 8))
+        sns.heatmap(corr, annot=False, cmap="coolwarm", center=0, ax=ax5)
+        plt.tight_layout()
+        st.pyplot(fig5)
+        plt.close()
+
+
 def compute_metrics(y_true, y_pred) -> dict:
     y_true = np.asarray(y_true, dtype=float)
     y_pred = np.asarray(y_pred, dtype=float)
@@ -79,9 +185,35 @@ def load_features() -> pd.DataFrame:
     return pd.read_csv(DATA_FEAT)
 
 
+def get_features_df() -> pd.DataFrame:
+    """Return current dataset: uploaded if set, else from disk (cached)."""
+    if st.session_state.get("df_features") is not None:
+        return st.session_state["df_features"]
+    return load_features()
+
+
+def _data_fingerprint(df: pd.DataFrame) -> str:
+    """Fingerprint of the dataset so cache key changes when data changes."""
+    try:
+        if "price" in df.columns:
+            p = pd.to_numeric(df["price"], errors="coerce").dropna()
+            s = f"{len(df)}_{p.sum():.0f}_{p.median():.0f}_{p.std():.0f}"
+        else:
+            s = f"{len(df)}_{sorted(df.columns)}"
+        return hashlib.md5(s.encode()).hexdigest()
+    except Exception:
+        return hashlib.md5(f"{len(df)}".encode()).hexdigest()
+
+
 @st.cache_resource(show_spinner=True)
-def train_model(model_name: str, use_log_target: bool, test_size: float, random_state: int):
-    df = load_features()
+def train_model(
+    model_name: str,
+    use_log_target: bool,
+    test_size: float,
+    random_state: int,
+    _df_hash: str,
+):
+    df = get_features_df()
     X, y = get_regression_Xy(df)
     X_train, X_test, y_train, y_test = train_test_split(
         X, y, test_size=test_size, random_state=random_state
@@ -134,11 +266,20 @@ def main():
     st.set_page_config(page_title="Zoopla Housing Analytics", layout="wide")
 
     st.title("Zoopla Housing Analytics — Streamlit App")
-    st.caption("Reports • Train/Evaluate • Predict (custom input)")
+    st.caption("Upload data • Reports • Train/Evaluate • Predict")
+
+    if "df_features" not in st.session_state:
+        st.session_state["df_features"] = None
+    if "upload_id" not in st.session_state:
+        st.session_state["upload_id"] = None
 
     with st.sidebar:
         st.header("Settings")
-        page = st.radio("Page", ["Overview & Reports", "Train & Evaluate", "Predict"], index=0)
+        page = st.radio(
+            "Page",
+            ["Upload Data", "Overview & Reports", "Train & Evaluate", "Predict"],
+            index=0,
+        )
         model_name = st.selectbox("Model", ["Random Forest"] + (["XGBoost"] if HAS_XGB else []))
         use_log = st.toggle("Train on log(price)", value=True)
         test_size = st.slider("Test size", 0.1, 0.4, 0.2, 0.05)
@@ -148,45 +289,101 @@ def main():
     if retrain:
         st.cache_resource.clear()
         st.cache_data.clear()
-        st.success("Cache cleared. Re-run training from the page.")
+        st.session_state["df_features"] = None
+        st.session_state["upload_id"] = None
+        st.success("Cache cleared. Using default data from folder.")
 
-    if page == "Overview & Reports":
-        st.subheader("Dataset artifacts")
-        try:
-            ensure_artifacts()
-            st.write(f"- Raw: `{DATA_RAW}`")
-            st.write(f"- Cleaned: `{DATA_CLEAN}`")
-            st.write(f"- Features: `{DATA_FEAT}`")
-        except Exception as e:
-            st.error(str(e))
-            return
+    if page == "Upload Data":
+        st.subheader("Đẩy data lên (thay cho data trong thư mục data)")
+        st.caption("Upload file CSV dạng raw Zoopla (có cột: price, city, bedrooms, area_sqft, ...). App sẽ tự preprocessing + feature engineering.")
 
-        st.subheader("Reports (CSV)")
-        reps = list_reports()
-        if not reps:
-            st.info("No reports found in `outputs/reports/` yet.")
-        else:
-            rep = st.selectbox("Choose a report", reps, format_func=lambda p: p.name)
+        uploaded = st.file_uploader("Chọn file CSV", type=["csv"], key="upload_csv")
+        if uploaded is not None:
             try:
-                df_rep = pd.read_csv(rep, header=None)
-                st.dataframe(df_rep, use_container_width=True)
-            except Exception:
-                st.write(rep.read_text())
+                raw = pd.read_csv(uploaded)
+                n_raw = len(raw)
+                with st.spinner("Preprocessing + feature engineering..."):
+                    cleaned = _preprocess_df(raw)
+                    df_feat = _feature_engineering_df(cleaned)
+                n_feat = len(df_feat)
+                st.session_state["df_features"] = df_feat
+                st.session_state["upload_id"] = str(uuid.uuid4())
+                st.success(f"Đã xử lý: {n_raw} → {n_feat} dòng. Cột: {list(df_feat.columns)}")
+                st.dataframe(df_feat.head(10), use_container_width=True)
+            except Exception as e:
+                st.error(f"Lỗi xử lý: {e}")
+                import traceback
+                st.code(traceback.format_exc())
 
-        st.subheader("Figures")
-        imgs = list_images()
-        if not imgs:
-            st.info("No figures found in `outputs/figures/` yet.")
+        st.divider()
+        if st.button("Dùng lại data mặc định trong thư mục data"):
+            st.session_state["df_features"] = None
+            st.session_state["upload_id"] = None
+            st.cache_resource.clear()
+            st.cache_data.clear()
+            st.rerun()
+
+        if st.session_state.get("df_features") is not None:
+            st.info("Đang dùng data đã upload. Các trang Train & Predict sẽ dùng bộ data này.")
         else:
-            cols = st.columns(3)
-            for i, p in enumerate(imgs):
-                with cols[i % 3]:
-                    st.image(str(p), caption=p.name, use_container_width=True)
+            st.info("Đang dùng data mặc định từ data/raw, data/cleaned, data/processed.")
+
+    elif page == "Overview & Reports":
+        df = get_features_df()
+        from_upload = st.session_state.get("df_features") is not None
+        st.subheader("Data đang dùng")
+        if from_upload:
+            st.info("📤 **Data từ file đã upload.** Mọi biểu đồ và train/predict dùng bộ data này.")
+        else:
+            st.info("📁 **Data mặc định** từ thư mục `data/` (raw → cleaned → processed).")
+        st.caption(f"Số dòng: **{len(df)}** | Số cột: **{len(df.columns)}**")
+
+        st.subheader("Tổng quan & EDA (từ data hiện tại)")
+        with st.spinner("Đang vẽ biểu đồ từ data hiện tại..."):
+            _plot_overview_from_df(df)
+
+        st.subheader("Thống kê nhanh (data hiện tại)")
+        try:
+            summary = df.describe(include="all").T
+            st.dataframe(summary, use_container_width=True)
+        except Exception:
+            st.dataframe(df.describe(), use_container_width=True)
+
+        st.divider()
+        st.subheader("Reports từ thư mục (chỉ khi dùng data mặc định)")
+        if not from_upload:
+            try:
+                ensure_artifacts()
+                st.write(f"Features: `{DATA_FEAT}`")
+            except Exception as e:
+                st.warning(str(e))
+            reps = list_reports()
+            if reps:
+                rep = st.selectbox("Chọn report CSV", reps, format_func=lambda p: p.name)
+                try:
+                    df_rep = pd.read_csv(rep, header=None)
+                    st.dataframe(df_rep, use_container_width=True)
+                except Exception:
+                    st.code(Path(rep).read_text())
+            imgs = list_images()
+            if imgs:
+                st.write("Figures đã lưu trong `outputs/figures/`:")
+                cols = st.columns(3)
+                for i, p in enumerate(imgs):
+                    with cols[i % 3]:
+                        st.image(str(p), caption=p.name, use_container_width=True)
+        else:
+            st.caption("Đang dùng data upload — reports/figures trong thư mục là từ data cũ. EDA ở trên đã theo data mới.")
 
     elif page == "Train & Evaluate":
         st.subheader("Train and evaluate")
+        df = get_features_df()
+        st.caption("Train trên **data đang chọn**: upload hoặc mặc định từ thư mục.")
+        # Fingerprint từ chính data để cache khác khi đổi file (không dùng upload_id)
+        _df_hash = _data_fingerprint(df)
+        st.caption(f"Data: **{len(df)}** dòng — fingerprint `{_df_hash[:8]}...`")
         with st.spinner("Training model..."):
-            out = train_model(model_name, use_log, float(test_size), int(seed))
+            out = train_model(model_name, use_log, float(test_size), int(seed), _df_hash)
         m = out["metrics"]
 
         c1, c2, c3, c4 = st.columns(4)
@@ -214,14 +411,14 @@ def main():
 
     else:  # Predict
         st.subheader("Predict from custom input")
-        st.caption("App will train a model first, then use it to predict your input.")
-
+        st.caption("Model được train trên **data đang chọn** (upload hoặc mặc định), rồi dùng để dự đoán.")
+        df = get_features_df()
+        _df_hash = _data_fingerprint(df)
         with st.spinner("Training model..."):
-            out = train_model(model_name, use_log, float(test_size), int(seed))
+            out = train_model(model_name, use_log, float(test_size), int(seed), _df_hash)
         pipe = out["pipe"]
         X_train = out["X_train"]
 
-        df = load_features()
         cities = sorted(df["city"].dropna().unique().tolist()) if "city" in df.columns else []
         prop_types = sorted(df["property_type"].dropna().unique().tolist()) if "property_type" in df.columns else []
         epc = sorted(df["epc_rating"].dropna().unique().tolist()) if "epc_rating" in df.columns else []
