@@ -63,6 +63,23 @@ def eval_metrics(y_true, y_pred) -> dict:
     }
 
 
+def eval_metrics_full(y_true, y_pred) -> dict:
+    """Compute RMSE, MAE, R², and MAPE (%). MAPE uses only rows where y_true != 0."""
+    m = eval_metrics(y_true, y_pred)
+    nonzero = y_true != 0
+    if nonzero.any():
+        m["MAPE_%"] = float(np.mean(np.abs((np.asarray(y_true)[nonzero] - np.asarray(y_pred)[nonzero]) / np.asarray(y_true)[nonzero])) * 100)
+    else:
+        m["MAPE_%"] = np.nan
+    return m
+
+
+def eval_metrics_log_target(y_true_original_scale, y_pred_log) -> dict:
+    """When target was log(price): convert predictions back to price and compute metrics on original scale."""
+    y_pred_orig = np.expm1(np.asarray(y_pred_log))
+    return eval_metrics_full(np.asarray(y_true_original_scale), y_pred_orig)
+
+
 # Columns that are always categorical (one-hot encoded). All others are treated as numeric.
 CATEGORICAL_COLUMNS = ["city", "property_type", "epc_rating", "postcode_outward", "postcode_area"]
 
@@ -101,3 +118,28 @@ def get_models():
 def cross_validate_model(model, X: pd.DataFrame, y: pd.Series, cv: int = 5, scoring: str = "neg_root_mean_squared_error"):
     """Return cross_val_score array (negative RMSE)."""
     return cross_val_score(model, X, y, cv=cv, scoring=scoring)
+
+
+def predict_from_input(pipe: Pipeline, input_row: dict | pd.DataFrame, X_template: pd.DataFrame):
+    """
+    Predict price for one or more custom inputs.
+    - input_row: dict of feature names -> values (e.g. {"city": "London", "bedrooms": 2}) or a DataFrame with same columns as X_template.
+    - X_template: training X used to fill missing keys and enforce column order/dtypes.
+    Returns: predicted price(s) as float or array.
+    """
+    if isinstance(input_row, pd.DataFrame):
+        return pipe.predict(input_row)
+
+    one = {}
+    for c in X_template.columns:
+        if c in input_row and input_row[c] is not None and input_row[c] != "":
+            one[c] = input_row[c]
+        else:
+            if c in CATEGORICAL_COLUMNS:
+                val = X_template[c].mode()
+                one[c] = val.iloc[0] if len(val) else X_template[c].iloc[0]
+            else:
+                one[c] = X_template[c].median()
+    row_df = pd.DataFrame([one], columns=X_template.columns)
+    pred = pipe.predict(row_df)
+    return pred[0] if pred.shape[0] == 1 else pred
