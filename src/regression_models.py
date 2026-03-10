@@ -132,14 +132,20 @@ def predict_from_input(pipe: Pipeline, input_row: dict | pd.DataFrame, X_templat
 
     one = {}
     for c in X_template.columns:
-        if c in input_row and input_row[c] is not None and input_row[c] != "":
-            one[c] = input_row[c]
+        val = input_row.get(c) if isinstance(input_row, dict) else None
+        is_missing = val is None or val == "" or (isinstance(val, (int, float)) and pd.isna(val))
+        if not is_missing:
+            one[c] = val
         else:
             if c in CATEGORICAL_COLUMNS:
-                val = X_template[c].mode()
-                one[c] = val.iloc[0] if len(val) else X_template[c].iloc[0]
+                mode_val = X_template[c].mode()
+                one[c] = mode_val.iloc[0] if len(mode_val) else X_template[c].iloc[0]
             else:
                 one[c] = X_template[c].median()
     row_df = pd.DataFrame([one], columns=X_template.columns)
+    # Fill any remaining NaN in numeric columns (e.g. user passed np.nan) so tree models don't fail
+    for c in row_df.columns:
+        if c not in CATEGORICAL_COLUMNS and row_df[c].isna().any():
+            row_df[c] = row_df[c].fillna(X_template[c].median())
     pred = pipe.predict(row_df)
     return pred[0] if pred.shape[0] == 1 else pred
