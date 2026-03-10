@@ -30,6 +30,11 @@ def impute_bedrooms_bathrooms(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
     for col in ["bedrooms", "bathrooms"]:
         if col in df.columns:
+            # Treat extreme outliers as missing (likely scrape errors)
+            df.loc[df[col] > 20, col] = pd.NA
+            # Bathrooms of 0 are typically missing in listings
+            if col == "bathrooms":
+                df.loc[df[col] == 0, col] = pd.NA
             df[col] = df[col].fillna(df[col].median())
     return df
 
@@ -41,6 +46,14 @@ def impute_area_knn(df: pd.DataFrame, n_neighbors: int = 5) -> pd.DataFrame:
     existing = [c for c in cols if c in df.columns]
     if not existing:
         return df
+    # Common in scraped listings: 0 means "missing"
+    if "area_sqft" in df.columns:
+        df.loc[df["area_sqft"] == 0, "area_sqft"] = pd.NA
+        # Very large areas are likely bad parses; mark as missing
+        df.loc[df["area_sqft"] > 20000, "area_sqft"] = pd.NA
+    if "living_rooms" in df.columns:
+        # Living rooms can be 0 for studios, keep 0 but drop extreme outliers
+        df.loc[df["living_rooms"] > 20, "living_rooms"] = pd.NA
     imputer = KNNImputer(n_neighbors=n_neighbors)
     df[existing] = imputer.fit_transform(df[existing])
     return df

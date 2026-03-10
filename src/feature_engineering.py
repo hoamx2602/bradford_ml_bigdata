@@ -10,6 +10,7 @@ EPC_MAP = {
     "A": 7, "B": 6, "C": 5, "D": 4, "E": 3, "F": 2, "G": 1, "Unknown": 0
 }
 POSTCODE_PATTERN = re.compile(r"[A-Z]{1,2}[0-9][0-9A-Z]?\s?[0-9][A-Z]{2}", re.IGNORECASE)
+OUTWARD_POSTCODE_PATTERN = re.compile(r"\b([A-Z]{1,2}[0-9]{1,2}[A-Z]?)\b", re.IGNORECASE)
 
 
 def add_price_per_sqft(df: pd.DataFrame) -> pd.DataFrame:
@@ -38,20 +39,37 @@ def add_epc_score(df: pd.DataFrame, col: str = "epc_rating") -> pd.DataFrame:
 
 
 def extract_postcode_area(df: pd.DataFrame) -> pd.DataFrame:
-    """Extract postcode area from address or description using UK postcode regex."""
+    """
+    Extract postcode-like signals from address/description.
+    - `postcode_area`: full postcode if present (e.g., SW11 2AA)
+    - `postcode_outward`: outward code (e.g., SW11, CR2) which is common in listing addresses
+    """
     df = df.copy()
-    def extract(text):
+    def extract_full(text):
         if pd.isna(text):
             return None
         m = POSTCODE_PATTERN.search(str(text))
         return m.group(0).strip().upper() if m else None
+    def extract_outward(text):
+        if pd.isna(text):
+            return None
+        s = str(text).upper()
+        # Prefer tokens near end of the address string
+        tokens = re.findall(OUTWARD_POSTCODE_PATTERN, s)
+        if not tokens:
+            return None
+        # Heuristic: last outward-like token is usually the postcode district (e.g. "CR2", "HA2")
+        return tokens[-1]
 
     if "address" in df.columns:
-        df["postcode_area"] = df["address"].apply(extract)
+        df["postcode_area"] = df["address"].apply(extract_full)
+        df["postcode_outward"] = df["address"].apply(extract_outward)
     elif "description" in df.columns:
-        df["postcode_area"] = df["description"].apply(extract)
+        df["postcode_area"] = df["description"].apply(extract_full)
+        df["postcode_outward"] = df["description"].apply(extract_outward)
     else:
         df["postcode_area"] = None
+        df["postcode_outward"] = None
     return df
 
 
