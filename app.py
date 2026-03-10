@@ -456,6 +456,7 @@ def main():
 
         st.divider()
         st.subheader("Nhập thông tin để dự đoán 1 căn")
+        st.caption("Chỉ nhập các yếu tố cơ bản; các cột khác (garden, parking, …) sẽ lấy mặc định từ data.")
         cities = sorted(df["city"].dropna().unique().tolist()) if "city" in df.columns else []
         prop_types = sorted(df["property_type"].dropna().unique().tolist()) if "property_type" in df.columns else []
         epc = sorted(df["epc_rating"].dropna().unique().tolist()) if "epc_rating" in df.columns else []
@@ -473,18 +474,12 @@ def main():
         with col3:
             living_rooms = st.number_input("Living rooms", min_value=0, max_value=20, value=1, step=1)
             area_sqft = st.number_input("Area (sqft)", min_value=100.0, max_value=20000.0, value=750.0, step=10.0)
-            has_garden = st.selectbox("Has garden", [0, 1], index=0)
 
-        has_parking = st.selectbox("Has parking", [0, 1], index=1)
-        has_balcony = st.selectbox("Has balcony", [0, 1], index=0)
-        recently_renovated = st.selectbox("Recently renovated", [0, 1], index=0)
-
-        # Derived inputs (allow override)
         total_rooms = int(bedrooms + bathrooms + living_rooms)
-        price_per_sqft = st.number_input("price_per_sqft (optional)", value=500.0, step=10.0)
         EPC_MAP = {"A": 7, "B": 6, "C": 5, "D": 4, "E": 3, "F": 2, "G": 1, "Unknown": 0}
         epc_score = float(EPC_MAP.get(epc_rating, 0))
 
+        # Chỉ gửi các yếu tố cơ bản; garden, parking, balcony, renovated, price_per_sqft để predict_from_input lấy mặc định
         test_input = {
             "city": city,
             "property_type": property_type,
@@ -495,13 +490,8 @@ def main():
             "bathrooms": float(bathrooms),
             "living_rooms": float(living_rooms),
             "area_sqft": float(area_sqft),
-            "price_per_sqft": float(price_per_sqft),
             "total_rooms": float(total_rooms),
             "epc_score": epc_score,
-            "has_garden": float(has_garden),
-            "has_parking": float(has_parking),
-            "has_balcony": float(has_balcony),
-            "recently_renovated": float(recently_renovated),
         }
 
         if st.button("Predict price", type="primary"):
